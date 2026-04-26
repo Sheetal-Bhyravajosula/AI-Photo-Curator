@@ -1,0 +1,11 @@
+# Dataset and Images
+data/
+
+# Python Cache
+__pycache__/
+
+# Editor Settings
+.vscode/
+
+# Jupyter Checkpoints
+.ipynb_checkpoints/
