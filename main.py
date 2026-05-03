@@ -1,33 +1,75 @@
+import os
+import shutil
+import cv2
 import torchvision.models as models
 import torch.nn.functional as F
 from extractor import extract_features
-import os
-import shutil
+from blur_detector import is_blurry
 
-path = r"C:\Users\sheet\Desktop\Masters\AI Photo Curator Project\Part 1\data\test_batch"
-similarity_threshold = 0.95  # Set a threshold for similarity
-image_database = {}  # Dictionary to store image paths and their corresponding feature embeddings
+# ==========================================
+# CONFIGURATION
+# ==========================================
+BASE_DIR = r"C:\Users\sheet\Desktop\Masters\Projects\AI Photo Curator Project\data"
+TEST_BATCH_DIR = os.path.join(BASE_DIR, "test_batch")
+BLURRED_DIR = os.path.join(BASE_DIR, "Blurred_Images")
+DUPLICATES_DIR = os.path.join(BASE_DIR, "Duplicates")
 
-for filename in os.listdir(path):
-    if filename.endswith(".jpg") or filename.endswith(".png"):
-        image_path = os.path.join(path, filename)
-        features = extract_features(image_path)  # Extract features for the current image
-        image_database[image_path] = features  # Store the features in the database
+SIMILARITY_THRESHOLD = 0.95 
 
-images_list = list(image_database.keys())  # Get a list of image paths from the database
-moved_images = set()  # Set to keep track of images that have been moved to avoid duplicates
+# Ensure destination folders exist
+os.makedirs(BLURRED_DIR, exist_ok=True)
+os.makedirs(DUPLICATES_DIR, exist_ok=True)
 
-# Compare the features of each image with every other image in the database
-for i in range(len(image_database)):
-    image_path = images_list[i]
+# ==========================================
+# STEP 1: GATHER & FILTER BLURRY IMAGES
+# ==========================================
+sharp_images_list = [] # New list to safely hold the good photos
+
+for filename in os.listdir(TEST_BATCH_DIR):
+    if filename.lower().endswith((".jpg", ".png", ".jpeg")):
+        image_path = os.path.join(TEST_BATCH_DIR, filename)
+        
+        image = cv2.imread(image_path)
+        if is_blurry(image):
+            shutil.move(image_path, os.path.join(BLURRED_DIR, filename))
+        else:
+            sharp_images_list.append(image_path) # Only save it if it's sharp
+
+# ==========================================
+# STEP 2: EXTRACT FEATURES
+# ==========================================
+image_database = {} 
+
+for image_path in sharp_images_list:
+    features = extract_features(image_path)
+    image_database[image_path] = features
+
+# ==========================================
+# STEP 3: FIND & MOVE DUPLICATES
+# ==========================================
+images_list_filtered = list(image_database.keys())
+moved_images = set() 
+
+for i in range(len(images_list_filtered)):
+    image_path = images_list_filtered[i]
+    
+    if image_path in moved_images:
+        continue
+        
     features = image_database[image_path]
-    for j in range(i + 1, len(image_database)):  # Start from i+1 to avoid redundant comparisons
-        other_image_path = images_list[j]
-        other_features = image_database[other_image_path]
-        if other_image_path in moved_images:  # Check if the other image has already been moved
+    
+    for j in range(i + 1, len(images_list_filtered)):
+        other_image_path = images_list_filtered[j]
+        
+        if other_image_path in moved_images:
             continue
-        if image_path != other_image_path:  # Avoid comparing the same image
-            similarity = F.cosine_similarity(features, other_features)  # Compute cosine similarity
-            if similarity > similarity_threshold:  # Check if the similarity exceeds the threshold
-                shutil.move(other_image_path, r"C:\Users\sheet\Desktop\Masters\AI Photo Curator Project\Part 1\data\Duplicates")  # Move the similar image to the target directory
-                moved_images.add(other_image_path)
+            
+        other_features = image_database[other_image_path]
+        similarity = F.cosine_similarity(features, other_features) 
+        
+        if similarity > SIMILARITY_THRESHOLD:
+            filename = os.path.basename(other_image_path)
+            shutil.move(other_image_path, os.path.join(DUPLICATES_DIR, filename))
+            moved_images.add(other_image_path)
+
+print("Curation Complete!")
